@@ -1,0 +1,167 @@
+trigger:
+- master
+
+stages:
+- stage: Testing
+  jobs:
+  - job: "run_tests"
+    strategy:
+      matrix:
+        Python35:
+          python.version: '3.5'
+          imageName: 'ubuntu-latest'
+          test.unittest: True
+        Python36:
+          python.version: '3.6'
+          imageName: 'ubuntu-latest'
+          test.unittest: True
+          test.style: True
+        Python37:
+          python.version: '3.7'
+          imageName: 'ubuntu-latest'
+          test.unittest: True
+          test.style: True
+          test.docs: True
+        Python38:
+          python.version: '3.8'
+          imageName: 'ubuntu-latest'
+          test.unittest: True
+          test.style: True
+          test.docs: True
+        Python37-Windows:
+          python.version: '3.7'
+          imageName: 'windows-latest'
+          test.unittest: True
+        Python37-MacOS:
+          python.version: '3.7'
+          imageName: 'macos-latest'
+          test.unittest: True
+
+    pool:
+      vmImage: $(imageName)
+
+    steps:
+    - task: UsePythonVersion@0
+      inputs:
+        versionSpec: '$(python.version)'
+      displayName: 'Use Python $(python.version)'
+
+    - bash: |
+        python -m pip install --upgrade pip
+        pip install -r requirements.txt
+        if [[ $(test.style) = "True" ]] || [[ $(test.docs) = "True" ]]
+        then
+          python -m pip install -r requirements-dev.txt
+        fi
+        python -m pip install .[full]
+      displayName: 'Install dependencies'
+
+    - script: |
+        black --check compress_pickle
+      condition: variables['test.style']
+      displayName: 'black'
+
+    - script: |
+        pylint compress_pickle
+      condition: variables['test.style']
+      displayName: 'pylint'
+
+    - script: |
+        sphinx-build -nWT docs/source docs/html
+      condition: variables['test.docs']
+      displayName: 'sphinx-build'
+
+    - script: |
+        pip install pytest pytest-azurepipelines pytest-cov
+        python -m pytest -v --cov compress_pickle --doctest-modules --junitxml=junit/test-results.xml --cov-report xml --cov-report term --cov-report html compress_pickle/ tests/
+      condition: variables['test.unittest']
+      displayName: 'pytest'
+
+    - task: PublishTestResults@2
+      condition: succeededOrFailed()
+      inputs:
+        testResultsFiles: "**/test-*.xml"
+        testRunTitle: "Publish test results for Python $(python.version) and OS $(imageName)"
+        mergeTestResults: true
+
+    - task: PublishCodeCoverageResults@1
+      inputs:
+        codeCoverageTool: Cobertura
+        summaryFileLocation: "$(System.DefaultWorkingDirectory)/**/coverage.xml"
+        reportDirectory: "$(System.DefaultWorkingDirectory)/**/htmlcov"
+
+    - bash: |
+        bash <(curl -s https://codecov.io/bash) -n "$(NAME)" -C $BUILD_SOURCEVERSION
+      displayName: publish code coverage to CodeCov
+      condition: not(startsWith(variables.imageName, 'windows'))
+
+    - script: |
+        choco install codecov
+        codecov.exe -f "%SYSTEM_DEFAULTWORKINGDIRECTORY%\coverage.xml"
+      displayName: publish code coverage to CodeCov on windows
+      condition: startsWith(variables.imageName, 'windows')
+
+
+- stage: Deployment
+  jobs:
+  - job: deploy_documentation
+    condition: |
+      and(succeeded(),
+          and(not(eq(variables['Build.Reason'], 'PullRequest')),
+              eq(variables['Build.SourceBranch'], 'refs/heads/master'))
+         )
+
+    pool:
+      vmImage: 'ubuntu-latest'
+
+    steps:
+    - task: UsePythonVersion@0
+      inputs:
+        versionSpec: '3.7'
+      displayName: 'Use Python 3.7'
+
+    - script: |
+        python -m pip install --upgrade pip
+        pip install -r requirements.txt
+        python -m pip install -r requirements-dev.txt
+        python -m pip install .
+      displayName: 'Install dependencies'
+      condition: succeeded()
+
+    - script: |
+        sphinx-build -nWT docs/source docs/html
+      displayName: 'Build documentation'
+      condition: succeeded()
+
+    - script: |
+        git config --local user.name "lucianopaz"
+        git config --local user.email $(github_email)
+        git add docs/html
+        git commit -m "Publishing GitHub Pages  ***NO_CI***"
+      displayName: 'Commit built documentation'
+      condition: succeeded()
+
+    - task: InstallSSHKey@0
+      name: install_sshkey
+      inputs:
+        knownHostsEntry: "github.com"
+        sshPublicKey: $(sshpublicDeployKey)
+        sshKeySecureFile: compress_pickle_deploy_key
+      displayName: "Install repository's deploy key"
+      condition: succeeded()
+
+    - script: |
+        ssh-keyscan -t rsa github.com >> ~/.ssh/known_hosts
+      name: register_known_hosts
+      displayName: "Register github as known host"
+      condition: succeeded()
+
+    - script: |
+        git remote set-url --push origin git@github.com:lucianopaz/compress_pickle.git
+        git push origin HEAD:master
+      displayName: 'Publish GitHub Pages'
+      condition: |
+        and(succeeded(),
+            and(not(eq(variables['Build.Reason'], 'PullRequest')),
+                eq(variables['Build.SourceBranch'], 'refs/heads/master'))
+            )

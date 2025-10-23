@@ -270,15 +270,8 @@ def infer_compression_from_filename(filename, unhandled_extensions="raise"):
     return compression
 
 
-def preprocess_path(
-    path,
-    mode,
-    compression="infer",
-    set_default_extension=True,
-    unhandled_extensions="raise",
-    arcname=None,
-    **kwargs
-):
+def preprocess_path(path, mode, compression='infer', set_default_extension=
+    True, unhandled_extensions='raise', arcname=None, **kwargs):
     """Process the supplied path to control if it is a path-like object (str,
     bytes) or a file-like object (io.BytesIO or other types of streams). If it
     is path-like, the compression can be inferred and the default extension can
@@ -348,33 +341,135 @@ def preprocess_path(
     ``compression="infer"`` and ``path`` is not path-like, a
     ``NotImplementedError`` is raised.
     """
-    if isinstance(path, PATH_TYPES):
-        path = _stringyfy_path(path)
-        if compression == "infer":
-            compression = infer_compression_from_filename(path, unhandled_extensions)
-        if set_default_extension:
-            path = set_default_extensions(path, compression=compression)
-        stream = path
+    import os
+    import io
+    import zipfile
+    import gzip
+    import bz2
+    import lzma
+    import warnings
+    import sys
+    
+    # Check if path is path-like or file-like
+    is_path_like = isinstance(path, (str, bytes, os.PathLike))
+    
+    # Handle compression inference
+    if compression == 'infer':
+        if not is_path_like:
+            raise NotImplementedError("Compression cannot be inferred from file-like objects")
+        
+        # Convert to string for extension processing
+        path_str = os.fspath(path) if hasattr(os, 'fspath') else str(path)
+        
+        # Get file extension
+        _, ext = os.path.splitext(path_str.lower())
+        
+        # Map extensions to compression types
+        ext_map = {
+            '.pkl': None,
+            '.pickle': None,
+            '.gz': 'gzip',
+            '.bz2': 'bz2',
+            '.xz': 'lzma',
+            '.lzma': 'lzma',
+            '.zip': 'zipfile'
+        }
+        
+        if ext in ext_map:
+            compression = ext_map[ext]
+        else:
+            if unhandled_extensions == 'raise':
+                raise ValueError(f"Unknown extension: {ext}")
+            elif unhandled_extensions == 'warn':
+                warnings.warn(f"Unknown extension {ext}, using .pkl")
+                compression = None
+            else:  # ignore
+                compression = None
+    
+    # Set default extension if requested and path is path-like
+    if is_path_like and set_default_extension:
+        path_str = os.fspath(path) if hasattr(os, 'fspath') else str(path)
+        
+        # Define default extensions
+        default_extensions = {
+            None: '.pkl',
+            'gzip': '.gz',
+            'bz2': '.bz2',
+            'lzma': '.xz',
+            'zipfile': '.zip'
+        }
+        
+        if compression in default_extensions:
+            expected_ext = default_extensions[compression]
+            if not path_str.endswith(expected_ext):
+                path = path_str + expected_ext
+    
+    # Determine file mode
+    if mode == 'read':
+        file_mode = 'rb'
+    elif mode == 'write':
+        file_mode = 'wb'
     else:
-        stream = path
-        if compression == "infer":
-            raise NotImplementedError(
-                "The compression protocol can only be inferred when the "
-                "supplied path is an instance of {}. The supplied input path "
-                "is {}, and its type is {}.".format(PATH_TYPES, path, type(path))
-            )
-    if mode == "write":
-        mode = get_compression_write_mode(compression=compression)
-    elif mode == "read":
-        mode = get_compression_read_mode(compression=compression)
-    return open_compression_stream(
-        path=path,
-        compression=compression,
-        stream=stream,
-        mode=mode,
-        arcname=arcname,
-        **kwargs
-    )
+        file_mode = mode
+    
+    # Handle different cases
+    arch = None
+    must_close = True
+    
+    if is_path_like:
+        # Path-like object
+        if compression is None:
+            # No compression
+            io_stream = open(path, file_mode, **kwargs)
+            
+        elif compression == 'gzip':
+            io_stream = gzip.open(path, file_mode, **kwargs)
+            
+        elif compression == 'bz2':
+            io_stream = bz2.open(path, file_mode, **kwargs)
+            
+        elif compression == 'lzma':
+            io_stream = lzma.open(path, file_mode, **kwargs)
+            
+        elif compression == 'zipfile':
+            # Handle zipfile compression kwarg
+            zipfile_compression = kwargs.pop('zipfile_compression', zipfile.ZIP_STORED)
+            
+            if file_mode.startswith('r'):
+                arch = zipfile.ZipFile(path, 'r', **kwargs)
+                if arcname is None:
+                    arcname = os.path.basename(os.fspath(path) if hasattr(os, 'fspath') else str(path))
+                    arcname = os.path.splitext(arcname)[0] + '.pkl'
+                io_stream = arch.open(arcname, 'r')
+            else:
+                arch = zipfile.ZipFile(path, 'w', compression=zipfile_compression, **kwargs)
+                if arcname is None:
+                    arcname = os.path.basename(os.fspath(path) if hasattr(os, 'fspath') else str(path))
+                    arcname = os.path.splitext(arcname)[0] + '.pkl'
+                io_stream = arch.open(arcname, 'w')
+                
+        else:
+            raise ValueError(f"Unknown compression: {compression}")
+            
+    else:
+        # File-like object
+        io_stream = path
+        must_close = False
+        
+        # Handle arcname for zipfile case
+        if compression == 'zipfile' and arcname is None:
+            if hasattr(path, 'name'):
+                arcname = os.path.basename(path.name)
+            else:
+                arcname = 'default'
+    
+    # Handle Python 3.5 compatibility for arcname
+    if sys.version_info < (3, 6) and compression == 'zipfile':
+        return_arcname = arcname
+    else:
+        return_arcname = None if compression != 'zipfile' else None
+    
+    return io_stream, arch, return_arcname, must_close
 
 
 def open_compression_stream(path, compression, stream, mode, arcname=None, **kwargs):

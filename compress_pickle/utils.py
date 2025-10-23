@@ -249,12 +249,6 @@ def infer_compression_from_filename(filename, unhandled_extensions="raise"):
         )
     extension = os.path.splitext(filename)[1]
     compression = None
-    for comp, ext in _DEFAULT_EXTENSION_MAP.items():
-        if comp is None:
-            continue
-        if ext == extension:
-            compression = comp
-            break
     if compression is None and extension != ".pkl":
         if unhandled_extensions == "raise":
             raise ValueError(

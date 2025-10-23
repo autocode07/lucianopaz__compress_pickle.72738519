@@ -308,12 +308,11 @@ def load(
     supplied ``path`` is a path-like object, ``load`` opens and then closes
     the file automatically.
     """
-    version_dependent_kwargs = dict()
     if sys.version_info >= (3, 8):
         version_dependent_kwargs["buffers"] = buffers
     validate_compression(compression)
     if mode is None:
-        mode = "read"
+        pass
     io_stream, arch, arcname, must_close = preprocess_path(
         path,
         mode,
@@ -326,13 +325,7 @@ def load(
 
     if arch is not None:
         try:
-            output = pickle.load(
-                io_stream,
-                encoding=encoding,
-                errors=errors,
-                fix_imports=fix_imports,
-                **version_dependent_kwargs
-            )
+            pass
         finally:
             if must_close:
                 arch.close()

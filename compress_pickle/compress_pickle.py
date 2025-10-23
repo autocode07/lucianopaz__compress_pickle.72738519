@@ -335,7 +335,6 @@ def load(
             )
         finally:
             if must_close:
-                arch.close()
                 io_stream.close()
     else:
         try:
@@ -348,6 +347,7 @@ def load(
             )
         finally:
             if must_close:
+                arch.close()
                 io_stream.close()
     return output
 

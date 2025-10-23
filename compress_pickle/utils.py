@@ -349,13 +349,6 @@ def preprocess_path(
     ``NotImplementedError`` is raised.
     """
     if isinstance(path, PATH_TYPES):
-        path = _stringyfy_path(path)
-        if compression == "infer":
-            compression = infer_compression_from_filename(path, unhandled_extensions)
-        if set_default_extension:
-            path = set_default_extensions(path, compression=compression)
-        stream = path
-    else:
         stream = path
         if compression == "infer":
             raise NotImplementedError(
@@ -363,6 +356,13 @@ def preprocess_path(
                 "supplied path is an instance of {}. The supplied input path "
                 "is {}, and its type is {}.".format(PATH_TYPES, path, type(path))
             )
+    else:
+        path = _stringyfy_path(path)
+        if compression == "infer":
+            compression = infer_compression_from_filename(path, unhandled_extensions)
+        if set_default_extension:
+            path = set_default_extensions(path, compression=compression)
+        stream = path
     if mode == "write":
         mode = get_compression_write_mode(compression=compression)
     elif mode == "read":

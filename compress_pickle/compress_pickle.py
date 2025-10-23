@@ -323,32 +323,6 @@ def load(
         arcname=arcname,
         **kwargs
     )
-
-    if arch is not None:
-        try:
-            output = pickle.load(
-                io_stream,
-                encoding=encoding,
-                errors=errors,
-                fix_imports=fix_imports,
-                **version_dependent_kwargs
-            )
-        finally:
-            if must_close:
-                arch.close()
-                io_stream.close()
-    else:
-        try:
-            output = pickle.load(
-                io_stream,
-                encoding=encoding,
-                errors=errors,
-                fix_imports=fix_imports,
-                **version_dependent_kwargs
-            )
-        finally:
-            if must_close:
-                io_stream.close()
     return output
 
 
